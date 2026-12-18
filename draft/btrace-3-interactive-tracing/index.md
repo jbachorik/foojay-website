@@ -4,7 +4,7 @@ date: "2027-01-26"
 description: "Follow a BTrace 3.0 investigation from a short latency question through parsing, probe compilation, bytecode injection, and cleanup."
 authors:
   - "jaroslav-bachorik"
-image: ""
+image: "hero.png"
 categories:
   - "Java Core"
   - "Debugging"
@@ -12,7 +12,6 @@ categories:
 related_posts: []
 ---
 
-<!-- EDITORIAL TODO — No image has been created. Concept: a single terminal line unfolding into a compiler pipeline and then collapsing back to a handful of measured events. Image-generation brief: 16:9 editorial illustration, left-to-right flow from a short shell query to an AST-like branching, generated Java source, a probe call site in a method, then a small stream of output; elegant and technical, no readable code, logos, or fabricated terminal screenshot. -->
 
 ## The command looks too small to be real
 

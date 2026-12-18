@@ -4,7 +4,7 @@ date: "2027-02-23"
 description: "BTrace’s external MCP plugin lets an AI host deploy live probes; that makes probe scope, output handling, and cleanup part of the trust boundary."
 authors:
   - "jaroslav-bachorik"
-image: ""
+image: "hero.png"
 categories:
   - "AI"
   - "Observability"
@@ -12,7 +12,6 @@ categories:
 related_posts: []
 ---
 
-<!-- EDITORIAL TODO — No image has been created. Concept: an AI host and engineer looking at a narrow, temporary probe path into a running JVM, with a visible exit route and a small stream of returned evidence. Image-generation brief: 16:9 editorial illustration, thoughtful and restrained rather than futuristic, human/operator beside a local terminal, target JVM represented as a process boundary, one highlighted method path and a clear stop control; no robot face, readable text, logo, fabricated screenshot, or implication of autonomous production access. -->
 
 ## “Find the slow method” is not read-only
 

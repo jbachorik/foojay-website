@@ -4,7 +4,7 @@ date: "2027-03-09"
 description: "BTrace 3.0 packages the agent, client, and compiler together while keeping most implementation classes out of the target application's loader."
 authors:
   - "jaroslav-bachorik"
-image: ""
+image: "hero.png"
 categories:
   - "Java Core"
   - "Developer Tools"
@@ -12,7 +12,6 @@ categories:
 related_posts: []
 ---
 
-<!-- EDITORIAL TODO — No image has been created. Concept: one compact archive opening into a small public API layer and two separated internal loading paths. Image-generation brief: 16:9 editorial technical illustration, a single JAR silhouette with a few visible API class cards above two isolated masked-class sections labelled only by color, no text, logo, JVM mascot, or fake code; clear separation without implying that one class loader owns everything. -->
 
 ## The easy way to make one JAR is the wrong way
 

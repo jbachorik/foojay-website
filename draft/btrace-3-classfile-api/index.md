@@ -4,7 +4,7 @@ date: "2027-03-23"
 description: "BTrace 3.0 keeps its ASM pipeline and adds the JDK Class-File API for class files beyond the version it has validated."
 authors:
   - "jaroslav-bachorik"
-image: ""
+image: "hero.png"
 categories:
   - "Java Core"
   - "OpenJDK"
@@ -12,7 +12,6 @@ categories:
 related_posts: []
 ---
 
-<!-- EDITORIAL TODO — No image has been created. Concept: one class-file stream splitting into two transformation paths and reconverging at the same BTrace probe-dispatch call sites. Image-generation brief: 16:9 editorial diagram-like artwork, one path rendered in precise layered blocks and one in a clean JDK API motif, both converging on a shared runtime call-site symbol; no labels, logos, literal bytecode, or implication that ASM has been removed. -->
 
 ## The parser is older than the class
 

@@ -4,14 +4,13 @@ date: "2027-01-12"
 description: "BTrace 3.0 asks what live instrumentation can do when the diagnostic question arrives after startup—and after the incident begins."
 authors:
   - "jaroslav-bachorik"
-image: ""
+image: "hero.png"
 categories:
   - "Java Core"
   - "Observability"
 related_posts: []
 ---
 
-<!-- EDITORIAL TODO — No image has been created. Concept: a running JVM as a night-time city map, with one important route unlit until an observer switches on a small, temporary signal. Image-generation brief: editorial illustration, 16:9 landscape, restrained technical palette, layered JVM process map with one newly illuminated method path and a few observation points; no readable labels, logos, dashboards, or faux code. Keep the visual quiet and legible when cropped to a social card. -->
 
 ## Nobody measured that method
 

@@ -4,7 +4,7 @@ date: "2027-02-09"
 description: "BTrace 3.0 verifies probe code and adds operator-set budgets, but neither mechanism is a sandbox or a CPU-time quota."
 authors:
   - "jaroslav-bachorik"
-image: ""
+image: "hero.png"
 categories:
   - "Java Core"
   - "Security"
@@ -12,7 +12,6 @@ categories:
 related_posts: []
 ---
 
-<!-- EDITORIAL TODO — No image has been created. Concept: a small probe enters a running JVM through two independent gates—one checks what operations the code can perform, the other watches how often it fires. Image-generation brief: 16:9 editorial technical illustration, a JVM process boundary with a verifier gate and a separate rate/lifetime meter, one over-hot probe being disconnected; no padlock cliché, text, logos, or suggestion of complete sandboxing. -->
 
 ## Legal probe, bad production day
 
