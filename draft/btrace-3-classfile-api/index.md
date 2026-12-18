@@ -1,6 +1,6 @@
 ---
 title: "Two Bytecode Backends, One Probe Contract"
-date: "2026-11-23"
+date: "2027-03-23"
 description: "BTrace 3.0 keeps its ASM pipeline and adds the JDK Class-File API for class files beyond the version it has validated."
 authors:
   - "jaroslav-bachorik"

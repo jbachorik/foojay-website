@@ -1,6 +1,6 @@
 ---
 title: "One JAR, Not One Class Loader"
-date: "2026-11-23"
+date: "2027-03-09"
 description: "BTrace 3.0 packages the agent, client, and compiler together while keeping most implementation classes out of the target application's loader."
 authors:
   - "jaroslav-bachorik"

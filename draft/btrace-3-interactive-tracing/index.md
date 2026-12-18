@@ -1,6 +1,6 @@
 ---
 title: "A One-Line Trace Has a Compiler Behind It"
-date: "2026-11-23"
+date: "2027-01-26"
 description: "Follow a BTrace 3.0 investigation from a short latency question through parsing, probe compilation, bytecode injection, and cleanup."
 authors:
   - "jaroslav-bachorik"

@@ -1,6 +1,6 @@
 ---
 title: "A Safe Probe Can Still Be Too Expensive"
-date: "2026-11-23"
+date: "2027-02-09"
 description: "BTrace 3.0 verifies probe code and adds operator-set budgets, but neither mechanism is a sandbox or a CPU-time quota."
 authors:
   - "jaroslav-bachorik"
