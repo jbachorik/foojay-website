@@ -115,6 +115,8 @@ A one-line command still crosses several boundaries. User text becomes a syntax 
 
 The final article looks at how an AI host can install instrumentation through BTrace’s separate MCP integration rather than just read telemetry.
 
+For more one-liners run against a live application, see [BTrace 3.0: Trace a Running JVM in One Line](https://jbachorik.github.io/posts/btrace-3-0-0) on my blog.
+
 ## References
 
 - [BTrace oneliner guide](https://github.com/btraceio/btrace/blob/v3.0.0/docs/OnelinerGuide.md)

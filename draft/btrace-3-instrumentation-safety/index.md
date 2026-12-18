@@ -98,6 +98,8 @@ When you describe a deployment, name the controls in use and where they stop. Ve
 
 None of them is a general sandbox, and none guarantees negligible overhead.
 
+For the operator's side of this, setting up prepared mode, checking a target with `btrace doctor` and removing probes cleanly, see [Attaching to a Production JVM Without Sweating](https://jbachorik.github.io/posts/btrace-3-production-attach) on my blog. [BTrace 3.0 Extensions](https://jbachorik.github.io/posts/btrace-3-extensions) explains how the operator grants permissions to extensions.
+
 ## References
 
 - [BTrace probe budgets](https://github.com/btraceio/btrace/blob/v3.0.0/docs/GettingStarted.md#probe-budgets)

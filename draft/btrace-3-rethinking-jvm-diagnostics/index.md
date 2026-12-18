@@ -70,6 +70,8 @@ You still have to choose a scope, assess the output, and stop the probe. Not eve
 
 The one-liner depends on a parser, compiler, client, protocol, agent, class-file transformer, and runtime dispatch path. The next question is how to package those pieces without making them part of the application’s class-loading world.
 
+I also write about BTrace 3.0 on my blog, with a hands-on angle. [BTrace 3.0.0 Is Out](https://jbachorik.github.io/posts/btrace-3-0-0-released) is the place to start, and if you already use BTrace, [BTrace 3.0 for 2.x Users](https://jbachorik.github.io/posts/btrace-3-for-2x-users) covers what changes and what breaks.
+
 ## References
 
 - [BTrace 2.2.6 README](https://github.com/btraceio/btrace/blob/v2.2.6/README.md)

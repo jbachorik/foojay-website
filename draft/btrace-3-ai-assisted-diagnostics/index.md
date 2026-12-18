@@ -99,6 +99,8 @@ The AI host reasons about the question, the MCP server exposes local operations,
 
 You have to evaluate trust at all three layers.
 
+For a complete session, in which Claude Code uses the MCP server to find two planted defects in a binary-only SDK, see [Let the AI Probe It](https://jbachorik.github.io/posts/btrace-3-agentic-investigation) on my blog.
+
 ## References
 
 - [BTrace MCP integration guide](https://github.com/btraceio/btrace/blob/v3.0.0/docs/MCPServer.md)

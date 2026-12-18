@@ -92,6 +92,8 @@ Either way, the bytecode stays as it was.
 
 A standard API can remove one dependency on a third-party parser’s release cadence. It does not remove the work of validating BTrace’s transformation logic against new class-file features. The backend tests check whether transformed classes remain valid and whether probes behave the same on both backends.
 
+[Inside BTrace 3.0](https://jbachorik.github.io/posts/btrace-3-under-the-hood) on my blog puts the backend change next to the other internal changes in 3.0: the masked jar, the fat agent and the new wire protocol.
+
 ## References
 
 - [BTrace instrumentation backend design](https://github.com/btraceio/btrace/blob/v3.0.0/docs/architecture/InstrumentationBackends.md)

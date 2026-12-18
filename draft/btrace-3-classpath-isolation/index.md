@@ -91,6 +91,8 @@ Class-loading isolation is not a security sandbox between trusted and untrusted 
 
 BTrace ships one JAR. The layout makes the API visible to the bootstrap loader and leaves masked implementation classes to the agent and client loaders.
 
+[Inside BTrace 3.0](https://jbachorik.github.io/posts/btrace-3-under-the-hood) on my blog covers the fat agent, a single-jar build for Spark and distroless images, and [BTrace 3.0 Extensions](https://jbachorik.github.io/posts/btrace-3-extensions) shows how extensions stay off the application's classpath.
+
 ## References
 
 - [BTrace 3.0.0 migration guide](https://github.com/btraceio/btrace/blob/v3.0.0/docs/Migration-2.x-to-3.0.md)
