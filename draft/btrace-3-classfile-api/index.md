@@ -13,84 +13,51 @@ related_posts: []
 ---
 
 
-## The parser is older than the class
+## Every six months, the format moves
 
-A bytecode tool can have a valid transformation for a method and still fail before it reaches that method. If the class-file parser does not recognize the class version, the tool cannot safely inspect the structure it is meant to transform.
+Every class file begins with a version number. When the JVM loads a class it checks that number first, and so does every tool that reads bytecode, because the number tells the reader which structures it may meet inside. Java ships a new release every six months, and each release raises the number by one, whether or not anything else about the format changed.
 
-BTrace’s original instrumentation pipeline uses ASM. Each ASM release knows the class-file structures that existed when it was built. A newer ASM may parse newer versions, but BTrace still has to validate its matching, frame handling, and probe insertion on them. So BTrace sets an explicit ceiling: the ASM backend handles class-file major versions through **71**, which the 3.0.0 documentation maps to Java 27.
+For a tool like BTrace this is a standing appointment. Throughout this series, "BTrace rewrites the method" has been a single step in the story. In the code, that step begins with parsing the class file, and for its whole history BTrace has done the parsing with ASM, the bytecode library that much of the Java ecosystem relies on. ASM is careful about versions. Given a class file newer than the ones it knows, it refuses to parse it. That is the right behaviour, since a parser that guesses at an unknown format produces corrupt classes, but it had an uncomfortable consequence. Each new Java release was a release BTrace couldn't instrument until ASM supported it, BTrace upgraded, and a new BTrace version went out. Anyone trying an early-access JDK, where a tracing tool is particularly handy, was the first to find out.
 
-The ceiling reflects what BTrace has validated, not what a particular ASM binary can parse.
+This last article in the series is about how BTrace 3.0 stepped off that treadmill, and about the fact that reading the new format proved to be the smaller half of the job.
 
-[`AsmInstrumentationBackend`](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-agent/src/main/java/io/btrace/instr/AsmInstrumentationBackend.java) says to raise it only after the pipeline has been validated on the newer version.
+## A parser that ships with the JDK
 
-## Keep the old path; add a second one
+The opening came from the JDK itself. [JEP 484](https://openjdk.org/jeps/484), finalized in Java 24, added a standard Class-File API for parsing, generating, and transforming class files. Its most important property for this problem is where it lives. It is part of the JDK, so it always understands the class-file version of the JDK it came with. A tool built on it can read Java 28 classes when running on Java 28 without any library needing a release in between.
 
-BTrace 3.0.0 has a small internal [`InstrumentationBackend`](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-agent/src/main/java/io/btrace/instr/InstrumentationBackend.java) interface. The transformer reads the class-file major version and the `btrace.instr.backend` property, and asks [`BackendSelector`](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-agent/src/main/java/io/btrace/instr/BackendSelector.java) which implementation to use:
+The tempting move would have been to replace ASM with the new API, and BTrace couldn't do that. The agent still has to run inside applications on Java 8, where the API doesn't exist, and will not exist. There was a second reason to be cautious. The ASM-based pipeline holds years of accumulated behaviour around odd corners of bytecode, and replacing it for the classes it already handles well would have traded a known quantity for an unknown one.
 
-| Selection | Class-file major version | Backend selected | Requirement |
-|---|---|---|---|
-| `auto` (default) | 71 or lower | Existing ASM pipeline | The ordinary backend |
-| `auto` (default) | Above 71 | JDK Class-File API backend | The agent must run on JDK 24 or newer |
-| `classfile` | 51 or higher | JDK Class-File API backend | The agent must run on JDK 24 or newer |
-| `classfile` | Below 51 | Existing ASM pipeline | Probes dispatch through `invokedynamic`, which requires version 51 |
+So 3.0 keeps both. There are now two *backends*, two interchangeable implementations of "take these class bytes and these probes, and return the instrumented class". One is the existing ASM pipeline. The other is new and built on the Class-File API.
 
-The selector does not try ASM first and fall back on a parse error. In the default `auto` mode, it routes by the documented ceiling.
+## Choosing a backend for each class
 
-If the API backend cannot load, the selector reports the loading failure. The transformer names the class it could not instrument and leaves that class uninstrumented.
+With two backends, something has to choose between them, and the rule in 3.0 is intentionally plain. BTrace records the highest class-file version on which its ASM pipeline has been validated. In 3.0.0 that is major version 71, which corresponds to Java 27. For each class it is about to instrument, the agent reads the version number. At or below the ceiling the class goes to ASM, as before. Above it, the class goes to the Class-File API backend, which requires the JVM to be Java 24 or newer. A JVM that is loading classes newer than Java 27 always is.
 
-In 3.0.0, `-Dbtrace.instr.backend=classfile` opts into the API backend for classes from major version 51 (Java 7) onward, on JDK 24 or newer. If the backend cannot load, the selector logs one warning and keeps using ASM. Class files below version 51 stay on ASM in every mode. Probes dispatch through `invokedynamic`, and only ASM raises an older class file to version 51 and recomputes its frames. BTrace reads the property for each class, so the agent argument `$btrace.instr.backend=classfile` also works on dynamic attach.
+The selector never tries ASM first and falls back when ASM fails. I think that matters. A fallback triggered by an exception would mean the choice of backend depended on what a particular ASM build happened to accept, and the same class could take different paths after a dependency bump. Routing by a constant keeps the behaviour predictable. The constant is raised by hand, only after the ASM pipeline has been tested against the newer version, and not automatically when the ASM dependency is updated. Being able to parse a class and having validated every probe type on it are different levels of confidence, and the ceiling records the second.
 
-With the default setting, the selector keeps using the ASM backend it already created and does not load the Java 24 implementation. The Java 24 classes load only when the transformer sees a version above 71 or, with the opt-in, the first eligible class. Startup does not depend on classes the running JVM might not understand, and a loading failure still shows up when the API backend is needed.
+For anyone who wants to try the new backend on older classes, the system property `btrace.instr.backend=classfile` routes everything from Java 7 class files upward through it. Classes older than that stay on ASM in every mode. BTrace's injected calls use the `invokedynamic` instruction, which only exists from Java 7's class-file version on, so those old classes have to be upgraded first, and only the ASM pipeline knows how.
 
-The new implementation lives in a Java 24 source set. The main agent is still compiled against the Java 8 API and loads `ClassFileApiBackend` reflectively and lazily. The backend uses `java.lang.classfile.ClassFile` to parse and transform the class. It injects the same BTrace `invokedynamic` handler dispatch as the rest of the agent.
+One practical puzzle remained, which is how a codebase compiled for Java 8 can contain code that uses a Java 24 API. The new backend is compiled separately with a Java 24 toolchain and packed into the same agent. The rest of the agent never mentions it by type. It loads it by name, through reflection, and only at the moment a class actually needs it. On a Java 8 or Java 17 JVM that moment never comes, the class is never loaded, and the JVM never has reason to object to bytecode it couldn't run.
 
-The agent is not a multi-release JAR.
+## Agreeing on what a probe means
 
-The Java 24-compiled backend class is merged into the agent artifact. The Java 8-compiled selector has no direct symbolic reference to `java.lang.classfile`; it names the backend reflectively. On an older JVM, the ASM route handles the class versions it supports and the newer class never loads. When a class above the ceiling reaches a JVM that can run it, the selector can load the Class-File API backend. The main source stays on its older API baseline.
+If the story ended there, this would have been a modest change with a new parser behind an interface. The part that took the effort was something the interface can't express.
 
-A Java 8 runtime still cannot transform a class file it cannot load.
+A probe is a promise about behaviour. A handler placed at `@return` runs at *every* return from the method, including the ones in the middle. A duration is measured from entry to whichever exit is taken. A handler that asks for the method's arguments receives them in the right order and with the right types. A probe at the entry of a constructor runs at a point where the object can safely be touched. The ASM backend had made good on these promises for years. The new backend had to make the same ones, in code that shares almost nothing with the old, since the two APIs model bytecode differently. Each one separately has to find the right instructions, insert the call, allocate local variable slots for the values it saves, and leave the method with valid stack-map frames, the metadata the JVM's verifier uses to type-check a method.
 
-[JEP 484](https://openjdk.org/jeps/484) finalized the JDK Class-File API in Java 24. It parses, generates, and transforms class files. It knows nothing about BTrace’s matching rules, handler argument mapping, or instrumentation policy. Those are still BTrace’s job.
+When two implementations of one contract are written years apart, they drift, and building the second one is how you find out where. Some of the disagreements that turned up during 3.0 were the new backend's faults, as you would expect. Others were in the old one. Comparing the two showed that the ASM backend applied line-number probes to more methods than the user had selected, and that it measured a duration only at a method's first return and not at each of them. In both cases the new backend already behaved correctly, and the difference between the two is what exposed the bug. Further fixes settled both backends on the same answer for constructor entry, after the call to `this(...)` or `super(...)`, and on dropping a handler whose requested parameters can't be satisfied at a given site.
 
-## The interface is easy; parity is the work
+Finding drift by accident isn't a method, so 3.0 turned it into a rule and a test. The rule, written into the project's design principles, is that the two backends are siblings. A behavioural fix to one must be applied to the other, or the change must explain why it doesn't apply. The test runs every trace script in the test suite through both backends and reports where the results differ. A further check makes sure neither backend silently lacks support for a probe kind that the other handles. And because the whole point is classes from JDKs that barely exist yet, part of the test matrix runs on early-access builds, which at the time of the release meant Java 28 and class-file version 72.
 
-The two backends must agree on what a probe means. Does a `RETURN` handler run at every return? Does a `LINE` probe honor the selected method set? Which values can a handler receive for a call, field access, or synchronized block? A shared interface cannot answer any of that.
+## What two backends cost
 
-The [`ClassFileApiBackend`](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-agent/src/main/java24/io/btrace/instr/ClassFileApiBackend.java) builds metadata for matching without constructing an ASM `ClassReader`, gathers matching handlers, then transforms the method bodies. The implementation has explicit branches for BTrace probe kinds and handler parameters.
+The honest summary is that BTrace swapped one recurring cost for another. It no longer waits on a library release to read a new class-file version. In exchange it maintains two implementations of its most intricate code, and every change to how probes are woven has to be made, or consciously not made, twice.
 
-The repository’s design-principles document requires sibling implementations to stay in step, and it cites fixes where the ASM and Class-File API paths had disagreed. One fix made the ASM backend apply a `LINE` probe only to methods selected by the user. Another corrected `@Duration` so it was measured at every return, not only the first. In the final release, constructor `ENTRY` probes run after the delegating `this(...)`/`super(...)` call, and the Class-File API backend follows ASM in dropping handlers whose `@Self`, arguments, or `@Return` do not fit the probed site.
+The second backend also promises less than its origin might suggest. A parser that ships with the JDK guarantees that the class can be read. It doesn't guarantee that BTrace's transformation is correct for a bytecode feature that didn't exist when the transformation was written. A future class-file change could parse without complaint and still violate an assumption in the weaving code. The claim in 3.0.0 is specific: Java 28 class files are instrumented and tested. Later versions will need their own evidence.
 
-None of those were parser failures. They were drift in probe behavior.
+When something does go wrong, both backends fail in the same direction. If a class can't be parsed, or the backend it needs isn't available on that JVM, the agent logs which class it skipped and leaves that class as it was. The cost of that is a missing observation, which is the right cost for a diagnostic tool. The alternative would be a broken class in a running service.
 
-The backends share matching logic, but each has to place callbacks around instructions, manage local slots for return values and durations, and preserve valid stack maps after transforming a method. The Class-File API implementation requests full stack-map generation because reusing frames that predate added locals could leave invalid metadata.
-
-A fix that lands in one backend must be mirrored in the other, unless the change explains why it does not apply there.
-
-[`BackendSelectorTest`](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-agent/src/test/java/io/btrace/instr/BackendSelectorTest.java) checks routing. [`ClassFileApiBackendTest`](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-agent/src/test/java/io/btrace/instr/ClassFileApiBackendTest.java) builds class-file fixtures and checks injected call sites and handler shapes. The integration test exercises higher-risk probe families against a newer target JDK. [`BackendParityTest`](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-agent/src/test/java/io/btrace/instr/BackendParityTest.java), added for the final release, runs every test trace through both backends and records the differences it finds in a build report. A repository guard checks that both backends dispatch every declared `Kind`.
-
-The `java24` source set compiles with a JDK 24 toolchain. The focused backend tests are enabled on JDK 24+, while fixtures with class-file major version 72 are exercised in the configured JDK 28 lane. The release checklist calls for an early-access JDK lane alongside the supported JDK matrix. The evidence that the backend handles newer class files is integration tests passing on those files. A test skipped locally is not evidence.
-
-## What the second backend does not promise
-
-By default, the new path is for classes beyond major version 71. It requires the target JVM (the one hosting the agent) to provide the Java 24 Class-File API. The 3.0.0 release notes describe Java 28 class files as the forward case at the time of release. That is a statement about one version, not a guarantee of support for every future Java version.
-
-The main agent source still targets the Java 8 API, and the Class-File API does not exist before JDK 24. Keeping ASM as the default keeps that older runtime path working. The Java 24 source set adds a second backend for the class files that need it.
-
-The price is two implementations to maintain.
-
-The Class-File API parser knows the class-file format of the JDK that supplies it. BTrace still has to match and transform the bytecode structures it encounters, preserve valid stack maps, and keep handler dispatch consistent with the ASM path. The backend requests full stack-map generation for transformed classes. That setting is about frame validity; it is not a performance measurement.
-
-The 3.0.0 repository publishes a benchmark comparing the two backends’ transformation time and allocation per instrumented class; the results are in the architecture document. They measure the transformation, not the cost of running the probe it inserted.
-
-The ASM backend has years of accumulated behavior around BTrace handler parameters and edge locations. The Class-File API path has to reproduce the cases BTrace supports without depending on ASM to parse the newer target class: entry and return, method calls, field and array access, allocation, exceptions, and synchronization. The `ClassMeta` abstraction is part of that separation. Matching needs class names, annotations, and loader identity to decide whether a probe applies. None of that requires every backend to create an ASM `ClassReader`.
-
-A new class-file construct may parse cleanly and still expose a bug in a transformer’s assumptions. BTrace answers with three things: it states where validation of the ASM route stops, selects the other backend above that ceiling by default, and makes backend parity part of testing and review for both implementations.
-
-If parsing fails, BTrace warns and skips the transformation. If the backend is unavailable for a class version that requires it, the agent reports the issue and leaves the class uninstrumented.
-
-Either way, the bytecode stays as it was.
-
-A standard API can remove one dependency on a third-party parser’s release cadence. It does not remove the work of validating BTrace’s transformation logic against new class-file features. The backend tests check whether transformed classes remain valid and whether probes behave the same on both backends.
+That preference is a fair place to end the series, because it runs through every part of 3.0 these articles covered. The one-liner compiles to a verified script. The budgets cut off a probe that fires too often. The JAR hides its own classes from the application. And the transformer skips a class it isn't sure about. The idea from 2008 was to let you ask a running program a question it wasn't built to answer, and most of the work in 3.0 went into keeping the cost of asking low and visible.
 
 [Inside BTrace 3.0](https://jbachorik.github.io/posts/btrace-3-under-the-hood) on my blog puts the backend change next to the other internal changes in 3.0: the masked jar, the fat agent and the new wire protocol.
 
@@ -99,4 +66,7 @@ A standard API can remove one dependency on a third-party parser’s release cad
 - [BTrace instrumentation backend design](https://github.com/btraceio/btrace/blob/v3.0.0/docs/architecture/InstrumentationBackends.md)
 - [BTrace backend parity principle](https://github.com/btraceio/btrace/blob/v3.0.0/docs/architecture/DesignPrinciples.md#p4-sibling-implementations-stay-in-step)
 - [JEP 484: Class-File API](https://openjdk.org/jeps/484)
+- [`BackendSelector` source](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-agent/src/main/java/io/btrace/instr/BackendSelector.java)
+- [`ClassFileApiBackend` source](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-agent/src/main/java24/io/btrace/instr/ClassFileApiBackend.java)
+- [`BackendParityTest`](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-agent/src/test/java/io/btrace/instr/BackendParityTest.java)
 - [Class-File API tests for newer class files](https://github.com/btraceio/btrace/blob/v3.0.0/integration-tests/src/test/java/tests/ClassFileApiTests.java)

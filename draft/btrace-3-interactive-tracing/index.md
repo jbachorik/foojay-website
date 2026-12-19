@@ -15,113 +15,112 @@ related_posts: []
 
 ## The command looks too small to be real
 
-A request handler is slow, but only some of the time. You know the process ID and you have a suspect class. You do not know which method is responsible. Before you set up a profiler, ask which methods cross a latency threshold:
+The [first article](/today/btrace-3-rethinking-jvm-diagnostics/) in this series ended up with a hint and a command. The hint came from the tools that were already running. A distributed tracer showed which requests were slow, and a continuous profiler showed that their extra time went to one in-process method, played in the demo by `chargeCard`. Neither tool had recorded what that method was called with, so the command asked the running process for exactly that:
 
 ```bash
-btrace -n 'OrderService::* @return if duration>200ms { print method, duration }' <PID>
+btrace -n 'OrderService::chargeCard @return if duration>200ms { print args, duration }' <PID>
 ```
 
-Read it left to right: instrument methods on `OrderService`, observe normal returns, keep invocations that take longer than 200 milliseconds, print the method name and duration. The `@Duration` value is in nanoseconds. The filter’s threshold is in milliseconds, which is easier to read than the raw number the `duration` action prints.
+The line reads the way you would say it. Watch `chargeCard` on `OrderService`, look at each call when it returns, keep the calls that took more than 200 milliseconds, and print their arguments and their duration.
 
-Run it against the small [`OrderServiceApp`](https://github.com/btraceio/btrace/blob/v3.0.0/demos/01-oneliner/OrderServiceApp.java) demo. Its `chargeCard` method takes a deliberately slower branch on about one call in ten. `validateOrder` throws on another branch, and the application catches the exception. The one-in-ten comes from the demo’s code, not from a deployed service.
+That article explained what BTrace does with a request like this: it attaches an agent to the running JVM and rewrites the matching method so it calls a small piece of your code, the probe's handler. It also said the handler is written in a restricted form of Java that a verifier checks before anything runs. The line above is obviously not Java, restricted or otherwise. This article follows it from the terminal to the target process and back out again, to show what happens to it on the way.
 
-## The one-liner is a little language
+## From a line of text to a Java class
 
-The text after `-n` does not go to Java or to a shell-like evaluator. The client hands it to a dedicated lexer, parser, and validator in `btrace-compiler`. The syntax tree holds one class pattern, one method pattern, one location, an optional filter, and an action block.
+The text after `-n` is a program in a very small language. It has exactly five parts: a class pattern, a method pattern, a location (`@entry`, `@return`, or `@error` for a thrown exception), an optional `if` filter, and a block of actions. The BTrace client parses the line into those parts and then checks that they make sense together. A duration filter at `@entry` is rejected, for instance, because when a method has only just been entered there is no duration to compare yet. So is asking for the return value at `@error`, where the method didn't return one.
 
-The [parser](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-compiler/src/main/java/io/btrace/compiler/oneliner/OnelinerParser.java) accepts `@entry`, `@return`, and `@error`. The validator rejects combinations such as a duration filter at entry or a return-value identifier at an error location. The action block supports `print` for selected values, `count`, `time`, and `stack`.
+What comes next is the part I find most useful to know about. The client doesn't interpret the parsed line. It writes a Java class from it, the same class you would have written by hand in earlier BTrace versions. For the command above, the generated source is close to this:
 
-It cannot contain arbitrary Java statements.
+```java
+@BTrace
+public class BTraceOneliner {
 
-The [code generator](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-compiler/src/main/java/io/btrace/compiler/oneliner/OnelinerCodeGenerator.java) turns that syntax tree into ordinary BTrace Java source. It emits an `@BTrace` class, an `@OnMethod` annotation, the required handler parameters, and the body for the selected actions. For a duration filter, it converts the threshold from milliseconds to nanoseconds. For `count`, it generates a counter and an `@OnEvent` handler to report it.
+  @OnMethod(clazz="OrderService", method="chargeCard",
+      location=@Location(Kind.RETURN))
+  public static void probe(@Duration long duration, AnyType[] args) {
+    if (duration > 200000000L) {
+      BTraceUtils.println(BTraceUtils.str(args) + " " + duration);
+    }
+  }
+}
+```
 
-The client’s `-n` path passes the generated source to the normal BTrace compiler through `compileSource`. Only then does the client attach and submit the class bytes. The command is short because the compiler translates it into the existing probe model.
+Everything in the one-liner has a place here. The class and method names went into the `@OnMethod` annotation, and the location became `Kind.RETURN`. The filter is a plain `if`, and its threshold has been converted, because BTrace measures durations in nanoseconds and 200 milliseconds is 200,000,000 of them. The handler's parameters are how a probe asks for information: a parameter annotated with `@Duration` receives the elapsed time, and an `AnyType[]` parameter receives the probed method's arguments, whatever their types.
 
-The probe still goes through bytecode verification.
+This generated class then goes through the ordinary BTrace compiler and the ordinary verifier, exactly as a hand-written script would. That is the reason the one-liner language can stay so small. It doesn't need safety rules of its own, because it can only produce programs that the existing rules already cover, and if the generator ever emitted something the verifier dislikes, the command would fail before touching your process. Only after the class compiles and verifies does the client attach to the PID and send the compiled bytes to the agent.
 
-## One question at a time
+## The line at work
 
-Start the demo and identify its PID:
+You can watch this happen with the demo that ships in the BTrace repository. [`OrderServiceApp`](https://github.com/btraceio/btrace/blob/v3.0.0/demos/01-oneliner/OrderServiceApp.java) is a single file that processes fake orders in a loop. Its `chargeCard` method takes a slow branch on about one call in ten, and its `validateOrder` method sometimes throws an exception that the caller quietly catches. Start it and find its PID:
 
 ```bash
 java demos/01-oneliner/OrderServiceApp.java
 jps -l
 ```
 
-With the 3.0 `btrace` command available, deploy the broad latency filter:
+Then run the command from the top of the article. Fast calls print nothing. Each slow call prints the order ID it was given and its duration in nanoseconds, the unit BTrace measures in. In a real service this list is the finding: you read down the arguments looking for what the slow calls share. The demo chooses its slow calls at random, so there is nothing to find in its order IDs, but the shape of the output is the same.
+
+Suppose the list does suggest something, say that the slow calls all carry priority orders. A second probe can test that idea from the other direction. Instead of filtering on duration and printing arguments, filter on the argument and print the duration:
+
+```bash
+btrace -n 'OrderService::chargeCard @return if args[0]=="priority" { print args, duration }' <PID>
+```
+
+(The demo's arguments are all of the form `order-12345`, so against the demo this filter matches nothing. It is here to show the second step.) If every line this prints is slow, the hypothesis holds. If most are fast, the argument was a coincidence. Two short commands have taken you from "this method is slow sometimes" to a statement about which inputs make it slow, and that is something you can take to the code.
+
+All of this started from a hint about where to look. Without one, the same duration filter works with a wildcard, and BTrace can do a crude version of the profiler's job for a single class:
 
 ```bash
 btrace -n 'OrderService::* @return if duration>200ms { print method, duration }' <PID>
 ```
-
-When the slow branch runs, both `chargeCard` and its caller `processOrder` can cross the threshold, because the caller’s time includes the callee’s. In one local run against the demo, the output included:
 
 ```
 chargeCard 334453042
 processOrder 375747875
 ```
 
-Those are nanoseconds from one run of the fixture. They change with the random branch and the machine. This is what the probe prints, not a benchmark.
+Two methods crossed the threshold, and the numbers explain why. `processOrder` calls `chargeCard`, so its 375 milliseconds include the 334 that `chargeCard` took. (The figures are from one local run of the demo.) This instruments every method of the class to learn one name, which is a poor trade when a profiler would have told you for free. It is worth knowing for the machine where no profiler is running.
 
-The result points at `chargeCard` as a candidate for the latency. It says nothing about why some requests fail. The demo has a separate failure path: `validateOrder` throws an `IllegalStateException` that its caller catches. Exit the latency probe, then ask a second question at that error boundary:
+There is one kind of problem where neither the tracer nor the profiler gives a hint. The demo's `validateOrder` throws an exception that its caller catches and ignores. Nothing gets slow and no span is marked as failed, so nothing shows up in a trace or a profile, and nothing is logged either. A probe can sit at the point where the method exits by throwing:
 
 ```bash
 btrace -n 'OrderService::validateOrder @error { print method, stack(8) }' <PID>
 ```
 
-This asks where `validateOrder` throws and prints a bounded stack. The `stack` action starts at the caller. The probed method is not in the printed frames, so the expression prints `method` next to them. In a real investigation, check the stack for sensitive class or method names before you keep or share it. What you can keep or share depends on your environment, not on the probe syntax.
+The `@error` location fires each time the method throws, and `stack(8)` prints at most eight frames of the call stack at that moment. The printed frames begin at the caller, which is why the expression prints `method` as well.
 
-The [integration test](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-compiler/src/test/java/io/btrace/compiler/oneliner/OnelinerIntegrationTest.java) exercises parse → validate → generate → compile with the real compiler, including return filters, argument filters, error locations, and multiple actions. It compiles the generated Java instead of only checking the text. A source generator can emit plausible Java that still fails BTrace’s verifier.
+Most of the probes in this section printed arguments, and that deserves a pause. In the demo the argument is an order identifier and printing it is harmless. In a real service the same position might hold a card number, a session token, or a customer's email address, and the one-liner will print that just as readily. Nothing in the syntax knows which values are sensitive, so that check has to happen in your head before you press Enter. The same goes for stack traces you intend to paste into a ticket.
 
-In a class pattern, `*` stays within one package segment, `**` crosses package separators, and slash-delimited patterns are regular expressions. The generator converts these to the patterns the agent already understands.
+## Where one line stops
 
-## When one line is not enough
+Each of these commands asked one question at one place, and that is the limit of the language by design. A one-liner has a single probe point and a single filter, which is why the two `chargeCard` probes had to be separate commands: there is no way to say "priority orders slower than 200 milliseconds" in one line. It also can't remember something at method entry and use it at exit, build a histogram, or watch a field access or a specific line. Its patterns are simple as well: `*` matches within one package segment, `**` crosses package boundaries, and anything between slashes is a regular expression.
 
-The language has one probe point. It cannot combine several probes, keep arbitrary state, build histograms, attach to a `CALL` or field location, or express compound filter logic. The [oneliner guide](https://github.com/btraceio/btrace/blob/v3.0.0/docs/OnelinerGuide.md) lists these limits.
+When you need more, you write the class yourself. A full BTrace script is the kind of source shown earlier, except that you control all of it: several handlers, state shared between them, aggregation, and access to extensions. Since the one-liner was only ever a generator for such a script, nothing about the engine or its rules changes when you make the switch. The [oneliner guide](https://github.com/btraceio/btrace/blob/v3.0.0/docs/OnelinerGuide.md) lists the limits precisely, and a reasonable habit is to start every investigation with a line and graduate to a script only when the line can't express the next question.
 
-A tiny grammar is easier to inspect and validate than unrestricted Java in a command string.
+## Getting back out
 
-Exit the error probe and try an entry filter. This one compares an argument without writing a class:
+The remaining part of the journey is the exit, and it deserves as much attention as the entry, because a diagnostic tool that leaves things behind is a liability.
 
-```bash
-btrace -n 'OrderService::validateOrder @entry if args[0]=="priority" { print method, args }' <PID>
-```
+While a probe is installed, each instrumented method contains one extra instruction that calls into BTrace. That instruction is an `invokedynamic` call site. Unlike an ordinary method call, where the target is fixed in the bytecode, the target of an `invokedynamic` site is chosen at run time and can be changed later. BTrace relies on this. When you exit the client normally, the agent points every one of the probe's call sites at a handler that does nothing, so from that moment no new call enters your probe. A handler that was already in the middle of running is allowed to finish, since there is no safe way to interrupt it.
 
-The filter supports a small set of comparators and one predicate. Check what an argument holds before you print it. In this demo it is an order identifier. In a real service it could be a token or a customer value.
+Then the agent removes the instruction itself. It asks the JVM to transform the affected classes once more, this time without the probe, and the methods return to their original bytecode. This second step is governed by a setting, `startupRetransform`, which is on by default. If you turn it off, the first step still happens and the probe goes quiet, but the dormant call site stays in the method.
 
-The syntax does not tell you whether the value is safe to print.
+Exiting is one way to leave. The other is to detach, which closes your client and deliberately keeps the probe running in the target so that you can reconnect to it later or stop it from another session. This is what you want for a problem that shows up once a night. It also means that a closed terminal doesn't prove the probe is gone. Whether the client disconnected and whether the probe was removed are separate facts, and when the process matters, it is worth confirming the second one.
 
-Switch to a full BTrace script when you need state across callbacks (correlated entry and exit state, for example), several event locations, custom aggregation, extension services, or a reusable artifact. A one-liner generates a script for the same instrumentation engine, under the same safety rules. In a full script you write the handler class yourself. If you leave out the BTrace DSL and annotation imports, the compiler injects the flat DSL import and the annotation package. `AutoImportTest` checks that a script with no explicit imports still compiles.
+## A short command with a long path
 
-## When the probe ends
+The one-liner turned out to be a front end. The text became a syntax tree, the tree became Java source, the source became verified bytecode, and the bytecode travelled to an agent that rewrote live methods and later restored them. The brevity is real, since you typed one line, but the process still executed new code on every matching call for as long as the probe was installed.
 
-While the probe is active, the transformed method reaches the BTrace dispatch call site and, on a match, the handler. On a normal client exit, BTrace unregisters the probe and invalidates its `invokedynamic` dispatch sites. Later calls no longer enter the handler.
-
-Invalidation cannot preempt a handler that was already running when the probe stopped.
-
-The `startupRetransform` setting defaults to `true`. It controls whether matching already-loaded classes are retransformed when a probe is installed and when it is removed. After exit, with retransformation enabled, BTrace transforms those classes again without the probe.
-
-With retransformation disabled, the agent still invalidates the dispatch sites and the handler target becomes a no-op. That exit path does not restore the transformed bytecode. The dispatch instruction can stay in the method. Its residual cost is not measured here.
-
-BTrace’s `IndyDispatcher` explains why the call site is mutable: a constant call site could keep a handler reachable after runtime teardown.
-
-Use a narrow probe, watch the output while it is useful, then leave through the normal exit path. If you detach on purpose, BTrace keeps the probe running so you can reconnect to it or stop it later.
-
-“The client disconnected” and “the probe was removed” are different events.
-
-## Short syntax, real runtime change
-
-A one-line command still crosses several boundaries. User text becomes a syntax tree, generated Java becomes verified probe bytecode, and the client sends the probe to the agent, which transforms matching classes in the target JVM. The syntax expresses one diagnostic question. To answer it, BTrace deploys a probe that adds work to live calls. It cannot recover calls that already happened.
-
-The final article looks at how an AI host can install instrumentation through BTrace’s separate MCP integration rather than just read telemetry.
+That raises the question the next article takes up. The verifier guarantees that a handler like the one above can't loop or allocate or call arbitrary code. It says nothing about what happens when a perfectly legal handler sits on a method that runs fifty thousand times a second.
 
 For more one-liners run against a live application, see [BTrace 3.0: Trace a Running JVM in One Line](https://jbachorik.github.io/posts/btrace-3-0-0) on my blog.
 
 ## References
 
 - [BTrace oneliner guide](https://github.com/btraceio/btrace/blob/v3.0.0/docs/OnelinerGuide.md)
+- [Oneliner parser](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-compiler/src/main/java/io/btrace/compiler/oneliner/OnelinerParser.java)
 - [Oneliner code generator](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-compiler/src/main/java/io/btrace/compiler/oneliner/OnelinerCodeGenerator.java)
-- [Compiler auto-import tests](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-compiler/src/test/java/io/btrace/compiler/AutoImportTest.java)
+- [Oneliner integration test](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-compiler/src/test/java/io/btrace/compiler/oneliner/OnelinerIntegrationTest.java)
 - [Client `-n` implementation](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-client/src/main/java/io/btrace/client/Main.java)
 - [Probe dispatch and invalidation](https://github.com/btraceio/btrace/blob/v3.0.0/btrace-runtime/src/main/java/io/btrace/runtime/IndyDispatcher.java)
 - [Order-service demo source](https://github.com/btraceio/btrace/blob/v3.0.0/demos/01-oneliner/OrderServiceApp.java)
